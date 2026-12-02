@@ -27,6 +27,7 @@ private fun vendor(user: String, tab: String? = null) = VendorStore(signIn(user)
 fun staffShots() {
     shot("home") { HomeScreen(AppState(scope)) }
     shot("signin") { SignInScreen(AppState(scope)) }
+    shot("setup") { SetupScreen(AppState(scope)) }
 
     shot("vendor-queue", dark = true) { VendorScreen(vendor("grilliant")) }
     val register = vendor("kape", "register").apply {

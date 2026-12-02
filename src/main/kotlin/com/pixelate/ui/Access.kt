@@ -39,7 +39,7 @@ fun SetupScreen(state: AppState) {
         )
         Spacer(Modifier.height(22.dp))
         HubField(url, { url = it.trim(); problem = null }, "Connection string", password = true,
-            placeholder = "postgresql://pixelate_app:…@…neon.tech/neondb?sslmode=require")
+            placeholder = "postgresql://pixelate_app:…")
         problem?.let {
             Spacer(Modifier.height(10.dp))
             Text(it, style = Type.Strong, color = Hub.Gumamela)
