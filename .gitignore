@@ -1,0 +1,9 @@
+.gradle/
+build/
+.idea/
+*.iml
+.kotlin/
+local.properties
+# Secrets: database URLs and passwords stay on this machine
+.env
+*.local.txt
