@@ -1,5 +1,6 @@
 package com.pixelate
 
+import com.pixelate.ui.components.FoodArt
 import com.pixelate.ui.components.LogoGeometry
 import org.jetbrains.skia.*
 import java.io.ByteArrayOutputStream
@@ -8,9 +9,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /*
- * ./gradlew icons: renders the bitten pixel block (LogoGeometry) on an ink tile and
- * writes src/main/resources/pixelate.png, packaging/pixelate.ico (multi-size) and
- * docs/pixelate-512.png. No image tools needed; Skia draws it.
+ * ./gradlew icons: renders the POS-with-a-bite mark (LogoGeometry) on an ink tile and writes
+ * src/main/resources/pixelate.png, packaging/pixelate.ico (multi-size), docs/pixelate-512.png,
+ * and a contact sheet of every food picture to build/shots/food-art.png. Skia draws it all.
  */
 private const val INK = 0xFF13293D.toInt()
 private const val MANGO = 0xFFFFB000.toInt()
@@ -21,18 +22,45 @@ fun render(size: Int): ByteArray {
     c.clear(0x00000000)
     val s = size.toFloat()
     c.drawRRect(RRect.makeXYWH(0f, 0f, s, s, s * 0.22f), Paint().apply { color = INK; isAntiAlias = true })
-    val inset = s * 0.2f
+    // Small sizes get a tighter inset so the bars stay readable at 16 px.
+    val inset = s * if (size <= 32) 0.1f else 0.17f
     val cell = (s - inset * 2) / LogoGeometry.GRID
-    val gap = cell * LogoGeometry.GAP
-    val px = cell - gap
-    val mango = Paint().apply { color = MANGO; isAntiAlias = true }
-    LogoGeometry.cells().forEach { (r, col) ->
-        c.drawRRect(RRect.makeXYWH(inset + col * cell + gap / 2, inset + r * cell + gap / 2, px, px, px * LogoGeometry.ROUND), mango)
+    fun paint(argb: Int) = Paint().apply { color = argb; isAntiAlias = false }
+    val body = paint(MANGO)
+    val screen = paint(LogoGeometry.screen.toArgbInt())
+    val bars = paint(LogoGeometry.bars.toArgbInt())
+    LogoGeometry.cells().forEach { (col, r, ch) ->
+        val p = when (ch) { 'D' -> screen; 'C' -> bars; else -> body }
+        c.drawRect(Rect.makeXYWH(inset + col * cell, inset + r * cell, cell + 0.5f, cell + 0.5f), p)
     }
-    val (cr, cc) = LogoGeometry.crumb
-    val small = px * LogoGeometry.CRUMB
-    c.drawRRect(RRect.makeXYWH(inset + cc * cell + gap / 2 + (px - small) / 2, inset + cr * cell + gap / 2 + (px - small) / 2,
-        small, small, small * LogoGeometry.ROUND), mango)
+    val (cc, cr) = LogoGeometry.crumb
+    val small = cell * LogoGeometry.CRUMB
+    c.drawRect(Rect.makeXYWH(inset + cc * cell + (cell - small) / 2, inset + cr * cell + (cell - small) / 2, small, small), body)
+    return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
+}
+
+private fun androidx.compose.ui.graphics.Color.toArgbInt(): Int =
+    ((alpha * 255).toInt() shl 24) or ((red * 255).toInt() shl 16) or ((green * 255).toInt() shl 8) or (blue * 255).toInt()
+
+/** Every food picture in a grid, to check the sprites by eye. */
+fun foodSheet(): ByteArray {
+    val names = FoodArt.names
+    val tile = 160
+    val cols = 6
+    val surface = Surface.makeRasterN32Premul(cols * tile, ((names.size + cols - 1) / cols) * tile)
+    val c = surface.canvas
+    c.clear(0xFFF4F7F5.toInt())
+    val font = Font(null, 14f)
+    names.forEachIndexed { i, name ->
+        val x = (i % cols) * tile.toFloat()
+        val y = (i / cols) * tile.toFloat()
+        c.drawRRect(RRect.makeXYWH(x + 8, y + 8, tile - 16f, tile - 16f, 16f), Paint().apply { color = 0xFFFFF7E0.toInt() })
+        val unit = 7f
+        FoodArt.cells(name).forEach { (col, r, color) ->
+            c.drawRect(Rect.makeXYWH(x + 24 + col * unit, y + 14 + r * unit, unit, unit), Paint().apply { this.color = color.toArgbInt() })
+        }
+        c.drawString(name, x + 16, y + tile - 14f, font, Paint().apply { color = INK })
+    }
     return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
 }
 
@@ -40,6 +68,9 @@ fun main() {
     File("src/main/resources/pixelate.png").writeBytes(render(256))
     File("docs").mkdirs()
     File("docs/pixelate-512.png").writeBytes(render(512))
+    File("build/shots").mkdirs()
+    File("build/shots/food-art.png").writeBytes(foodSheet())
+    File("build/shots/icon-small.png").writeBytes(render(32))
     val sizes = listOf(16, 24, 32, 48, 64, 128, 256)
     val images = sizes.map { render(it) }
     val out = ByteArrayOutputStream()

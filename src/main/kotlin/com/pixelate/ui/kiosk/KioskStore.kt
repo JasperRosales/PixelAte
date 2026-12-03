@@ -28,6 +28,9 @@ class KioskStore(private val scope: CoroutineScope) {
     var tracking by mutableStateOf(false)
     var booking by mutableStateOf<Service?>(null)
 
+    /** The "Tap to start your order" screen shown while nobody is using the kiosk. */
+    var welcome by mutableStateOf(false)
+
     suspend fun refresh() {
         try {
             val s = HubApi.stalls()
@@ -73,14 +76,13 @@ class KioskStore(private val scope: CoroutineScope) {
     val trayCount get() = tray.values.sum()
     val trayTotal get() = tray.entries.sumOf { (id, qty) -> (items.firstOrNull { it.id == id }?.priceCents ?: 0) * qty }
 
-    fun place(name: String, table: String?, payment: String, ref: String?) {
+    fun place(name: String, table: String?, payment: String) {
         if (placing) return
         placing = true
         scope.launch {
             try {
                 ticket = HubApi.placeOrder(
-                    tray.map { (id, qty) -> HubApi.CartLine(id, qty) }, name.trim(), table?.trim()?.takeIf { it.isNotEmpty() },
-                    payment, ref?.trim()?.takeIf { it.isNotEmpty() },
+                    tray.map { (id, qty) -> CartLine(id, qty) }, name.trim(), table?.trim()?.takeIf { it.isNotEmpty() }, payment,
                 )
                 tray.clear()
                 checkingOut = false
@@ -121,5 +123,12 @@ class KioskStore(private val scope: CoroutineScope) {
         focus = null
         checkingOut = false
         booking = null
+        tracking = false
+    }
+
+    /** Nobody has touched the kiosk for a while: clear it and show the welcome screen. */
+    fun idle() {
+        reset()
+        welcome = true
     }
 }

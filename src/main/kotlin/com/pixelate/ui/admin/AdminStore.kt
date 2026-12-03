@@ -19,6 +19,8 @@ class AdminStore(val session: Session, private val scope: CoroutineScope, privat
     var report by mutableStateOf<Report?>(null)
     var previous by mutableStateOf<Report?>(null)
     var stalls by mutableStateOf<List<AdminStall>>(emptyList())
+    var hubStaff by mutableStateOf<List<StaffAccount>>(emptyList())
+    var working by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
 
@@ -38,7 +40,38 @@ class AdminStore(val session: Session, private val scope: CoroutineScope, privat
     }
 
     suspend fun refreshStalls() {
-        try { stalls = api.stalls() } catch (e: HubException) { fail(e) }
+        try { stalls = api.stalls(); hubStaff = api.hubStaff() } catch (e: HubException) { fail(e) }
+    }
+
+    private fun work(block: suspend () -> Unit) {
+        if (working) return
+        working = true
+        scope.launch { try { block() } catch (e: HubException) { fail(e) } finally { working = false } }
+    }
+
+    /** A copy of the whole database, safe to take while the hub is running. */
+    fun backup() = work {
+        val home = File(System.getProperty("user.home"))
+        val dir = listOf("Documents", "Downloads").map { File(home, it) }.firstOrNull { it.isDirectory } ?: home
+        val file = api.backup(dir)
+        notice = "Backed up to ${file.path}"
+    }
+
+    /** Two months of made-up orders so the charts have something to show in a demo. */
+    fun loadSamples() = work {
+        val n = api.loadSamples()
+        notice = "Added $n sample orders. Remove them before the hub opens for real."
+        report = null
+        refreshReport()
+        refreshStalls()
+    }
+
+    fun clearSamples() = work {
+        api.clearSamples()
+        notice = "Sample orders removed. Real orders weren't touched."
+        report = null
+        refreshReport()
+        refreshStalls()
     }
 
     fun pickRange(days: Int) {

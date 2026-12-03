@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,22 +26,19 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun AdminScreen(store: AdminStore) {
     Polling(store.tab to store.range, 60_000) { if (store.tab == "overview") store.refreshReport() else store.refreshStalls() }
+    val app = com.pixelate.ui.LocalApp.current
     LaunchedEffect(store.notice) { if (store.notice != null && !Env.preview) { delay(4000); store.notice = null } }
     val fmt = DateTimeFormatter.ofPattern("MMM d")
 
     Box(Modifier.fillMaxSize().background(Hub.Paper)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Wordmark(style = Type.H2, markSize = 28.dp)
-                Spacer(Modifier.width(18.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Hub office", style = Type.Title, color = Hub.Ink)
-                    Text("City Hub, Poblacion 4, Calaca", style = Type.Small, color = Hub.Slate)
-                }
-                Segmented(listOf("overview" to "Overview", "stalls" to "Stalls"), store.tab, { store.tab = it })
-                Spacer(Modifier.width(16.dp))
-                HubButton("Sign out", { store.signOut() }, kind = ButtonKind.Quiet, icon = Icons.AutoMirrored.Rounded.Logout, height = 44.dp)
-            }
+        Column(Modifier.fillMaxSize()) {
+          TopBar("Hub office", subtitle = "City Hub, Poblacion 4, Calaca", accent = Hub.Mango) {
+                Segmented(listOf("overview" to "Overview", "stalls" to "Stalls", "hub" to "Hub & data"), store.tab, { store.tab = it })
+                Spacer(Modifier.width(6.dp))
+                IconAction(Icons.Rounded.Lock, "Lock", app::lock)
+                IconAction(Icons.AutoMirrored.Rounded.Logout, "Sign out", store::signOut)
+          }
+          Column(Modifier.weight(1f).padding(horizontal = 28.dp)) {
             if (store.tab == "overview") {
                 Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -53,9 +51,12 @@ fun AdminScreen(store: AdminStore) {
                         enabled = store.report != null)
                 }
                 Box(Modifier.weight(1f).padding(bottom = 20.dp)) { Dashboard(store) }
-            } else {
+            } else if (store.tab == "stalls") {
                 StallsAdmin(store, Modifier.weight(1f).padding(bottom = 20.dp))
+            } else {
+                HubData(store, Modifier.weight(1f).padding(bottom = 20.dp))
             }
+          }
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             store.notice?.let {
@@ -84,7 +85,7 @@ private fun StallsAdmin(store: AdminStore, modifier: Modifier) {
 @Composable
 private fun StallCard(s: AdminStall, store: AdminStore, onReset: (StaffAccount) -> Unit) {
     val color = stallColor(s.color)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Hub.White)) {
+    Column(Modifier.fillMaxWidth().lifted(6.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp)).background(Hub.White)) {
         Box(Modifier.fillMaxWidth().height(8.dp).background(color))
         Column(Modifier.padding(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,7 +127,7 @@ private fun Stat(label: String, value: String) {
 }
 
 @Composable
-private fun ResetDialog(account: StaffAccount, store: AdminStore, onClose: () -> Unit) {
+fun ResetDialog(account: StaffAccount, store: AdminStore, onClose: () -> Unit) {
     var pw by remember { mutableStateOf("") }
     Modal("New password for ${account.username}", onClose, width = 500.dp,
         subtitle = "They'll be signed out everywhere and use this from now on.") {

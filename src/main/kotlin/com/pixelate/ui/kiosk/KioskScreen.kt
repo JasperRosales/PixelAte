@@ -1,8 +1,12 @@
 package com.pixelate.ui.kiosk
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,27 +18,52 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
+import com.pixelate.ui.BackHandler
+import com.pixelate.ui.LocalApp
 import com.pixelate.ui.components.*
 import com.pixelate.ui.theme.*
+import kotlinx.coroutines.delay
 
-/** The self-order kiosk: stalls on the left, menu in the middle, the shared tray on the right. */
+/** After this long untouched, the kiosk clears itself and shows the welcome screen. */
+private const val IDLE_MS = 90_000L
+
+/** The self-order kiosk: stalls on the left, the menu in pictures in the middle, the shared tray on the right. */
 @Composable
 fun KioskScreen(store: KioskStore) {
     Polling(Unit, 30_000) { store.refresh() }
+    val app = LocalApp.current
+    // Back steps out of the ticket, then out of a single stall, before leaving the kiosk.
+    BackHandler(enabled = store.ticket != null) { store.reset() }
+    BackHandler(enabled = store.ticket == null && store.focus != null) { store.focus = null }
+    LaunchedEffect(Unit) {
+        if (Env.preview) return@LaunchedEffect
+        while (true) {
+            delay(3_000)
+            val idle = System.currentTimeMillis() - app.lastInput
+            if (!store.welcome && !store.placing && idle > IDLE_MS && (store.trayCount == 0 || idle > IDLE_MS * 2)) store.idle()
+        }
+    }
 
-    val ticket = store.ticket
     Box(Modifier.fillMaxSize().background(Hub.Paper)) {
-        if (ticket != null) {
-            TicketScreen(store, ticket)
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                KioskHeader(store)
+        AnimatedContent(store.ticket != null, transitionSpec = {
+            (fadeIn(tween(320)) + slideInVertically(tween(380)) { it / 10 }) togetherWith fadeOut(tween(200))
+        }) { showingTicket ->
+            val ticket = store.ticket
+            if (showingTicket && ticket != null) TicketScreen(store, ticket)
+            else Column(Modifier.fillMaxSize()) {
+                TopBar(
+                    "Order from every stall", subtitle = "One tray, one ticket. Pay at the counter, then watch for your number.",
+                    lead = { PixelMark(40.dp) },
+                ) {
+                    HubButton("Track my order", { store.tracking = true }, kind = ButtonKind.Quiet, icon = Icons.Rounded.ConfirmationNumber)
+                }
                 if (!store.loaded) Loading(text = "Opening the menu")
                 else Row(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
-                    StallRail(store, Modifier.width(250.dp).fillMaxHeight())
+                    StallRail(store, Modifier.width(240.dp).fillMaxHeight())
                     Spacer(Modifier.width(20.dp))
                     MenuPane(store, Modifier.weight(1f).fillMaxHeight())
                     Spacer(Modifier.width(20.dp))
@@ -46,54 +75,52 @@ fun KioskScreen(store: KioskStore) {
         if (store.checkingOut) CheckoutDialog(store)
         if (store.tracking) TrackDialog(store)
         ErrorBar(store.error, { store.error = null }, Modifier.align(Alignment.BottomCenter).padding(24.dp))
-    }
-}
-
-@Composable
-private fun KioskHeader(store: KioskStore) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-        Wordmark()
-        Spacer(Modifier.width(24.dp))
-        Text(
-            "Order from every stall at City Hub. One tray, one ticket.",
-            style = Type.Title, color = Hub.Slate, modifier = Modifier.weight(1f),
-        )
-        HubButton("Track my order", { store.tracking = true }, kind = ButtonKind.Quiet, icon = Icons.Rounded.ConfirmationNumber)
+        AnimatedVisibility(store.welcome, enter = fadeIn(tween(500)), exit = fadeOut(tween(300)) + scaleOut(targetScale = 1.04f)) {
+            Welcome { store.welcome = false; app.touch() }
+        }
     }
 }
 
 @Composable
 private fun StallRail(store: KioskStore, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RailEntry("Every stall", "See all menus together", Hub.Ink, store.focus == null, open = true) { store.focus = null }
+        RailEntry("Every stall", "All menus together", Hub.Ink, null, store.focus == null, open = true) { store.focus = null }
         store.stalls.forEach { s ->
-            RailEntry(
-                s.name,
-                if (s.isService) "Book a time" else s.tagline,
-                stallColor(s.color), store.focus == s.id, s.isOpen,
-            ) { store.focus = s.id }
+            val first = if (s.isService) null else store.items.firstOrNull { it.stallId == s.id }
+            RailEntry(s.name, if (s.isService) "Book a time" else s.tagline, stallColor(s.color),
+                first?.let { FoodArt.pick(it.art, it.name, it.category) } ?: if (s.isService) "polish" else null,
+                store.focus == s.id, s.isOpen) { store.focus = s.id }
         }
     }
 }
 
 @Composable
-private fun RailEntry(title: String, subtitle: String, color: androidx.compose.ui.graphics.Color, selected: Boolean, open: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+private fun RailEntry(title: String, subtitle: String, color: Color, art: String?, selected: Boolean, open: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) color else if (hovered) Hub.White.mix(color, 0.08f) else Hub.White)
     Row(
-        Modifier.fillMaxWidth().clip(shape)
-            .background(if (selected) color else Hub.White)
-            .then(if (selected) Modifier else Modifier.border(1.dp, PaperPalette.line, shape))
-            .clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
-            .height(IntrinsicSize.Min),
+        Modifier.fillMaxWidth().pressable(source).then(if (selected) Modifier.lifted(10.dp, shape) else Modifier)
+            .clip(shape).background(bg)
+            .hoverable(source).clickable(source, indication = null, onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(8.dp).fillMaxHeight().background(color))
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            val fg = if (selected) onColor(color) else Hub.Ink
-            Text(title, style = Type.H3, color = fg)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, style = Type.Small, color = if (selected) fg.copy(alpha = 0.85f) else Hub.Slate)
+        val fg = if (selected) onColor(color) else Hub.Ink
+        if (art != null) {
+            ArtTile(art, color, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+            Spacer(Modifier.width(12.dp))
+        } else {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) Hub.White.copy(alpha = 0.16f) else Hub.Paper),
+                contentAlignment = Alignment.Center) { PixelMark(28.dp) }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Type.H3, color = fg, maxLines = 2)
+            Text(subtitle, style = Type.Small, color = if (selected) fg.copy(alpha = 0.85f) else Hub.Slate, maxLines = 1)
             if (!open) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Pill("Closed now", Hub.Gumamela, filled = selected)
             }
         }

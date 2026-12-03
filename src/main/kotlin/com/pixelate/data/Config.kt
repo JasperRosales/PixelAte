@@ -1,15 +1,13 @@
 package com.pixelate.data
 
 import java.io.File
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Properties
 
 /**
- * Where the app finds its database and what this PC is used for.
- *
- * Database connection string, first match wins:
- *  1. PIXELATE_DATABASE_URL environment variable (development)
- *  2. the one saved from the "Connect to the hub database" screen
- *  3. the one baked into the installer at build time
+ * Where the hub database lives and what this PC remembers between launches.
+ * The folder is PIXELATE_HOME if set, else %APPDATA%\PixelAte on Windows, else ~/.pixelate.
  */
 object Config {
     val dir: File by lazy {
@@ -22,46 +20,46 @@ object Config {
         }.apply { mkdirs() }
     }
 
-    private val dbFile get() = File(dir, "database.properties")
+    /** The hub's SQLite file. Every screen on this PC, in every window, uses the same one. */
+    val databaseFile: File get() = File(dir, "pixelate.db")
+
     private val deviceFile get() = File(dir, "device.properties")
 
-    fun databaseUrl(): String? =
-        System.getenv("PIXELATE_DATABASE_URL")?.takeIf { it.isNotBlank() }
-            ?: load(dbFile).getProperty("url")?.takeIf { it.isNotBlank() }
-            ?: bundledUrl()
-
-    fun saveDatabaseUrl(url: String) = save(dbFile, "url", url.trim())
-
-    fun forgetDatabaseUrl() { dbFile.delete() }
-
-    private fun bundledUrl(): String? =
-        Config::class.java.getResourceAsStream("/pixelate-db.properties")?.use { stream ->
-            Properties().apply { load(stream) }.getProperty("url")?.takeIf { it.isNotBlank() }
-        }
-
-    /** The screen this PC opens to: kiosk, board or staff. Null shows the chooser. */
+    /** The screen this PC opens to: kiosk, menu, board or staff. Null shows the chooser. */
     var deviceMode: String?
-        get() = load(deviceFile).getProperty("mode")
-        set(value) {
-            val props = load(deviceFile)
-            if (value == null) props.remove("mode") else props.setProperty("mode", value)
-            deviceFile.outputStream().use { props.store(it, "PixelAte") }
-        }
+        get() = get("mode")
+        set(value) = put("mode", value)
 
-    /** A staff session kept across restarts of a stall's PC (expires on the server after 16 hours). */
+    /** A staff session kept across restarts of a stall's PC (it ends after 16 hours anyway). */
     var savedSession: String?
-        get() = load(deviceFile).getProperty("session")
-        set(value) {
-            val props = load(deviceFile)
-            if (value == null) props.remove("session") else props.setProperty("session", value)
-            deviceFile.outputStream().use { props.store(it, "PixelAte") }
-        }
+        get() = get("session")
+        set(value) = put("session", value)
 
-    private fun load(file: File) = Properties().apply { if (file.exists()) file.inputStream().use { load(it) } }
+    /** Customer screens (kiosk, boards) need this PIN to leave when one is set. Stored as a salted hash. */
+    val hasExitPin: Boolean get() = get("pin") != null
 
-    private fun save(file: File, key: String, value: String) {
-        val props = load(file)
-        props.setProperty(key, value)
-        file.outputStream().use { props.store(it, "PixelAte") }
+    fun setExitPin(pin: String?) {
+        if (pin.isNullOrBlank()) { put("pin", null); return }
+        val salt = ByteArray(8).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        put("pin", salt + ":" + digest(salt, pin))
+    }
+
+    fun checkExitPin(pin: String): Boolean {
+        val stored = get("pin") ?: return true
+        val (salt, hash) = stored.split(":").takeIf { it.size == 2 } ?: return false
+        return MessageDigest.isEqual(digest(salt, pin).toByteArray(), hash.toByteArray())
+    }
+
+    private fun digest(salt: String, pin: String) =
+        MessageDigest.getInstance("SHA-256").digest((salt + pin).toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun load() = Properties().apply { if (deviceFile.exists()) deviceFile.inputStream().use { load(it) } }
+
+    private fun get(key: String): String? = load().getProperty(key)
+
+    @Synchronized private fun put(key: String, value: String?) {
+        val props = load()
+        if (value == null) props.remove(key) else props.setProperty(key, value)
+        deviceFile.outputStream().use { props.store(it, "PixelAte") }
     }
 }

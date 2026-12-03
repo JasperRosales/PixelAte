@@ -2,7 +2,7 @@ package com.pixelate.data
 
 import kotlinx.serialization.Serializable
 
-// Shapes of what the database returns. Money is always in centavos.
+// What the screens work with. Money is always in centavos.
 
 data class Stall(
     val id: Int, val slug: String, val name: String, val kind: String, val tagline: String,
@@ -11,24 +11,33 @@ data class Stall(
     val isService get() = kind == "service"
 }
 
+/** [art] names the pixel picture drawn for it; [photoRev] above 0 means a photo was uploaded. */
 data class MenuItem(
     val id: Int, val stallId: Int, val name: String, val description: String, val category: String,
     val priceCents: Int, val stock: Int?, val available: Boolean, val prepMinutes: Int,
+    val art: String? = null, val photoRev: Int = 0,
 )
 
 data class Service(
     val id: Int, val stallId: Int, val name: String, val description: String,
-    val minutes: Int, val priceCents: Int, val available: Boolean,
+    val minutes: Int, val priceCents: Int, val available: Boolean, val art: String? = null,
 )
 
-@Serializable data class Line(val name: String, val qty: Int, val note: String = "")
+@Serializable data class Line(val name: String, val qty: Int, val note: String = "", val itemId: Int? = null, val price: Int = 0)
 
+/**
+ * One customer order and its strips. [waiting] is true while it still has to be paid at the
+ * counter; [released] when it wasn't paid in time. [received]/[change] come back from a cash payment.
+ */
 @Serializable
 data class OrderStatus(
     val code: String, val name: String = "", val table: String? = null, val payment: String = "cash",
-    val total: Int = 0, val placedAt: String = "", val tickets: List<TicketStatus> = emptyList(),
+    val ref: String? = null, val total: Int = 0, val placedAt: String = "", val paidAt: String? = null,
+    val waiting: Boolean = false, val released: Boolean = false, val channel: String = "kiosk",
+    val tickets: List<TicketStatus> = emptyList(),
+    val received: Int? = null, val change: Int? = null, val ageSec: Int = 0, val expiresInSec: Int = 0,
 ) {
-    val allDone get() = tickets.all { it.status == "served" || it.status == "cancelled" }
+    val allDone get() = tickets.all { it.status in setOf("served", "cancelled", "void") }
 }
 
 @Serializable
@@ -68,7 +77,13 @@ data class Session(
 @Serializable
 data class VendorQueue(val open: Boolean = true, val tickets: List<VendorTicket> = emptyList(), val today: VendorToday = VendorToday())
 
-@Serializable data class VendorToday(val served: Int = 0, val sales: Long = 0, val unpaid: Long = 0)
+@Serializable data class VendorToday(val served: Int = 0, val sales: Long = 0, val unpaid: Long = 0, val atCounter: Int = 0)
+
+// ---- Cashier counter ----
+
+data class CounterQueue(val waiting: List<OrderStatus> = emptyList(), val today: CounterToday = CounterToday())
+
+data class CounterToday(val orders: Int = 0, val cash: Long = 0, val gcash: Long = 0)
 
 @Serializable
 data class VendorTicket(
@@ -124,4 +139,4 @@ data class AdminStall(
     val active: Int, val salesToday: Long, val staff: List<StaffAccount> = emptyList(),
 )
 
-@Serializable data class StaffAccount(val id: Int, val username: String, val name: String)
+@Serializable data class StaffAccount(val id: Int, val username: String, val name: String, val role: String = "vendor")

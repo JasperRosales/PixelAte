@@ -80,8 +80,15 @@ fun OrderTicket(order: OrderStatus, modifier: Modifier = Modifier) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(peso(order.total), style = Type.H2, color = Hub.White)
-                    Text(if (order.payment == "gcash") "Paid with GCash" else "Pay cash at each stall",
-                        style = Type.Small, color = Color(0xFFB8C7D4))
+                    Text(
+                        when {
+                            order.waiting -> "To pay at the counter"
+                            order.released -> "Released unpaid"
+                            order.payment == "gcash" -> "Paid with GCash"
+                            else -> "Paid in cash"
+                        },
+                        style = Type.Small, color = if (order.waiting) Hub.Mango else Color(0xFFB8C7D4),
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -101,6 +108,9 @@ fun OrderTicket(order: OrderStatus, modifier: Modifier = Modifier) {
 }
 
 private fun stepOf(status: String) = when (status) { "new" -> 0; "preparing" -> 1; "ready" -> 2; "served" -> 3; else -> -1 }
+
+/** The art for a ticket line: the item's own choice when it still exists, else a guess from its name. */
+private fun lineArt(name: String) = FoodArt.pick(null, name)
 
 @Composable
 private fun TicketStrip(t: TicketStatus, last: Boolean) {
@@ -127,14 +137,24 @@ private fun TicketStrip(t: TicketStatus, last: Boolean) {
                 Spacer(Modifier.height(12.dp))
                 StatusSteps(stepOf(t.status), color)
                 Spacer(Modifier.height(12.dp))
-                Text(t.items.joinToString(", ") { "${it.qty}× ${it.name}" }, style = Type.Small, color = Hub.Slate, maxLines = 2)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    t.items.take(4).forEach { line ->
+                        ArtTile(lineArt(line.name), color, Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)), spritePadding = 3.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(t.items.joinToString(", ") { "${it.qty}× ${it.name}" }, style = Type.Small, color = Hub.Slate, maxLines = 2)
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(peso(t.subtotal), style = Type.Money, color = Hub.Ink)
                     Spacer(Modifier.width(10.dp))
-                    if (t.status == "cancelled") Pill("Cancelled by the stall", Hub.Gumamela)
-                    else if (t.paid) Pill("Paid", Hub.Calamansi)
-                    else Pill("Pay at the counter", Hub.MangoDeep)
+                    when {
+                        t.status == "cancelled" -> Pill("Cancelled by the stall", Hub.Gumamela)
+                        t.status == "void" -> Pill("Released unpaid", Hub.Gumamela)
+                        t.paid -> Pill("Paid", Hub.Calamansi)
+                        else -> Pill("Pay at the counter", Hub.MangoDeep)
+                    }
                 }
             }
         }
@@ -142,6 +162,8 @@ private fun TicketStrip(t: TicketStatus, last: Boolean) {
 }
 
 private fun headline(t: TicketStatus) = when (t.status) {
+    "hold" -> "Starts once you've paid at the counter"
+    "void" -> "Not paid in time, so it was released"
     "new" -> if (t.ahead > 0) "In line: ${t.ahead} ahead of you" else "Received, you're next"
     "preparing" -> "Being prepared now"
     "ready" -> "Ready! Pick it up at the stall"

@@ -1,97 +1,89 @@
 package com.pixelate.ui
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
-import com.pixelate.data.Config
-import com.pixelate.data.Db
-import com.pixelate.data.Session
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import com.pixelate.ui.admin.AdminScreen
 import com.pixelate.ui.admin.AdminStore
+import com.pixelate.ui.board.MenuBoard
 import com.pixelate.ui.board.PickupBoard
+import com.pixelate.ui.components.Env
+import com.pixelate.ui.counter.CounterScreen
+import com.pixelate.ui.counter.CounterStore
 import com.pixelate.ui.kiosk.KioskScreen
 import com.pixelate.ui.kiosk.KioskStore
 import com.pixelate.ui.theme.PixelAteTheme
 import com.pixelate.ui.vendor.VendorScreen
 import com.pixelate.ui.vendor.VendorStore
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 
-sealed interface Screen {
-    data object Setup : Screen
-    data object Home : Screen
-    data object Kiosk : Screen
-    data object Board : Screen
-    data object SignIn : Screen
-    data class Vendor(val session: Session) : Screen
-    data class Admin(val session: Session) : Screen
-}
+/** Staff stations lock themselves after this long without a touch. */
+private const val LOCK_AFTER_MS = 3 * 60_000L
 
-/** Which screen is showing, and what this PC remembers between launches. */
-class AppState(private val scope: CoroutineScope) {
-    var screen by mutableStateOf<Screen>(Screen.Home)
+/** One window: the current screen, sliding in from the side it came from, plus the lock and PIN overlays. */
+@Composable
+fun App(state: AppState) {
+    CompositionLocalProvider(LocalApp provides state) {
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); state.touch() } }
+            }
+        ) {
+            AnimatedContent(
+                state.screen,
+                transitionSpec = {
+                    val dir = if (state.forward) 1 else -1
+                    if (initialState == Screen.Splash) {
+                        fadeIn(tween(500)) + scaleIn(tween(500), initialScale = 1.04f) togetherWith fadeOut(tween(400))
+                    } else {
+                        (slideInHorizontally(tween(380)) { dir * it / 5 } + fadeIn(tween(300))) togetherWith
+                            (slideOutHorizontally(tween(380)) { -dir * it / 5 } + fadeOut(tween(220)))
+                    }
+                },
+                contentKey = { it::class to it.session?.token },
+            ) { s -> ScreenContent(s, state) }
 
-    init { start() }
-
-    private fun start() {
-        val url = Config.databaseUrl()
-        if (url == null) { screen = Screen.Setup; return }
-        runCatching { Db.connect(url) }.onFailure { screen = Screen.Setup; return }
-        screen = when (Config.deviceMode) {
-            "kiosk" -> Screen.Kiosk
-            "board" -> Screen.Board
-            "staff" -> restoredSession() ?: Screen.SignIn
-            else -> Screen.Home
+            state.screen.session?.let { session ->
+                AnimatedVisibility(state.locked, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
+                    PixelAteTheme(dark = true) { StaffLock(state, session) }
+                }
+            }
+            if (state.askingPin) PixelAteTheme { PinPrompt(state) }
+        }
+        // Staff stations lock when left alone, like a phone.
+        LaunchedEffect(state.screen) {
+            if (state.screen.session == null || Env.preview) return@LaunchedEffect
+            while (true) {
+                delay(5_000)
+                if (!state.locked && System.currentTimeMillis() - state.lastInput > LOCK_AFTER_MS) state.locked = true
+            }
         }
     }
-
-    private fun restoredSession(): Screen? = Config.savedSession
-        ?.let { runCatching { Db.json.decodeFromString<Session>(it) }.getOrNull() }
-        ?.let { signedIn(it, save = false) }
-
-    fun open(mode: String, rememberIt: Boolean) {
-        Config.deviceMode = if (rememberIt) mode else null
-        screen = when (mode) { "kiosk" -> Screen.Kiosk; "board" -> Screen.Board; else -> Screen.SignIn }
-    }
-
-    fun signedIn(session: Session, save: Boolean = true): Screen {
-        if (save) Config.savedSession = Db.json.encodeToString(Session.serializer(), session)
-        val next = if (session.role == "admin") Screen.Admin(session) else Screen.Vendor(session)
-        screen = next
-        return next
-    }
-
-    fun signedOut() {
-        Config.savedSession = null
-        screen = Screen.SignIn
-    }
-
-    /** Ctrl+Shift+M from anywhere, and Back on the sign-in screen. */
-    fun home() {
-        screen = if (Config.databaseUrl() == null) Screen.Setup else Screen.Home
-    }
-
-    fun connected() { screen = Screen.Home }
-
-    fun changeDatabase() { screen = Screen.Setup }
 }
 
 @Composable
-fun App(state: AppState) {
+private fun ScreenContent(s: Screen, state: AppState) {
     val scope = rememberCoroutineScope()
-    when (val s = state.screen) {
-        Screen.Setup -> PixelAteTheme { SetupScreen(state) }
+    when (s) {
+        Screen.Splash -> PixelAteTheme(dark = true) { SplashScreen(state) }
         Screen.Home -> PixelAteTheme { HomeScreen(state) }
         Screen.SignIn -> PixelAteTheme { SignInScreen(state) }
-        Screen.Kiosk -> PixelAteTheme {
-            val store = remember { KioskStore(scope) }
-            KioskScreen(store)
-        }
+        Screen.Kiosk -> PixelAteTheme { KioskScreen(remember { KioskStore(scope) }) }
+        Screen.Menu -> PixelAteTheme(dark = true) { MenuBoard() }
         Screen.Board -> PixelAteTheme(dark = true) { PickupBoard() }
         is Screen.Vendor -> PixelAteTheme(dark = true) {
-            val store = remember(s.session.token) { VendorStore(s.session, scope) { state.signedOut() } }
-            VendorScreen(store)
+            VendorScreen(remember(s.session.token) { VendorStore(s.session, scope) { state.signedOut() } })
+        }
+        is Screen.Counter -> PixelAteTheme(dark = true) {
+            CounterScreen(remember(s.session.token) { CounterStore(s.session, scope) { state.signedOut() } })
         }
         is Screen.Admin -> PixelAteTheme {
-            val store = remember(s.session.token) { AdminStore(s.session, scope) { state.signedOut() } }
-            AdminScreen(store)
+            AdminScreen(remember(s.session.token) { AdminStore(s.session, scope) { state.signedOut() } })
         }
     }
 }

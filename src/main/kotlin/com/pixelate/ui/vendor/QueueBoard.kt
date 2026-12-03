@@ -89,7 +89,7 @@ private fun TicketCard(t: VendorTicket, store: VendorStore) {
             Column(Modifier.weight(1f)) {
                 Text(t.name.ifBlank { "Walk-in" }, style = Type.Title, color = p.text, maxLines = 1)
                 Text(
-                    listOfNotNull(t.table?.let { "Table ${it.removePrefix("T")}" }, if (t.channel == "pos") "Walk-in" else "Kiosk")
+                    listOfNotNull(t.table?.let { "Table ${it.removePrefix("T")}" }, when (t.channel) { "pos" -> "Walk-in"; "counter" -> "Counter"; else -> "Kiosk" })
                         .joinToString("   "),
                     style = Type.Small, color = p.muted,
                 )

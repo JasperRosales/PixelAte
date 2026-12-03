@@ -84,8 +84,8 @@ class VendorStore(val session: Session, private val scope: CoroutineScope, priva
     }
 
     fun saveItem(item: MenuItem?, name: String, description: String, category: String, price: Int, stock: Int?,
-                 available: Boolean, prep: Int, after: () -> Unit) = launch {
-        api.saveItem(item, name, description, category, price, stock, available, prep)
+                 available: Boolean, prep: Int, art: String?, after: () -> Unit) = launch {
+        api.saveItem(item, name, description, category, price, stock, available, prep, art)
         refreshMenu()
         notice = if (item == null) "$name added to your menu" else "$name saved"
         after()
@@ -102,6 +102,22 @@ class VendorStore(val session: Session, private val scope: CoroutineScope, priva
         refreshMenu()
     }
 
+    /** Opens a file picker, shrinks the chosen photo and saves it for [item]. */
+    fun pickPhoto(item: MenuItem) {
+        val jpeg = com.pixelate.ui.components.choosePhoto() ?: return
+        launch {
+            api.setPhoto(item.id, jpeg)
+            refreshMenu()
+            notice = "Photo saved for ${item.name}"
+        }
+    }
+
+    fun removePhoto(item: MenuItem) = launch {
+        api.setPhoto(item.id, null)
+        refreshMenu()
+        notice = "${item.name} shows its pixel picture again"
+    }
+
     fun delete(item: MenuItem, after: () -> Unit) = launch {
         api.deleteItem(item.id)
         refreshMenu()
@@ -114,7 +130,7 @@ class VendorStore(val session: Session, private val scope: CoroutineScope, priva
         charging = true
         launch {
             try {
-                val order = api.ring(register.map { (id, q) -> HubApi.CartLine(id, q) }, name.ifBlank { "Walk-in" }, payment, ref)
+                val order = api.ring(register.map { (id, q) -> CartLine(id, q) }, name.ifBlank { "Walk-in" }, payment, ref)
                 register.clear()
                 notice = "${order.tickets.firstOrNull()?.number ?: order.code} is in your queue"
                 refreshQueue()

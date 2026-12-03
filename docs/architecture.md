@@ -1,79 +1,95 @@
 # PixelAte architecture
 
-PixelAte is one Compose for Desktop app with four screens (kiosk, stall station, pickup screen, hub office)
-talking to one Neon Postgres database. There is no separate API server: the rules that would live in one
-are Postgres functions, and the app's database role may only call those functions.
+PixelAte is one Compose for Desktop app. Its screens (kiosk, cashier counter, stall station, menu board, pickup
+screen, hub office) all read and write one SQLite file on the PC. There is no server: the hub's rules are Kotlin
+functions in `com.pixelate.data`, each running inside one database transaction.
+
+## Storage
+
+* **One file**, `pixelate.db` in `%APPDATA%\PixelAte` (or `PIXELATE_HOME`), opened through the xerial `sqlite-jdbc`
+  driver in WAL mode with foreign keys on and an 8-second busy timeout.
+* **One connection per app**, guarded by a lock. Every window in the process shares it, so the kiosk, counter and
+  stall windows on one PC always agree. `HubDb.write` runs a block in a transaction and then bumps `HubDb.changes`,
+  which every polling screen also listens to, so a payment at the counter shows on the stall's queue at once.
+* **Schema versions** by `pragma user_version` in [`Schema.kt`](../src/main/kotlin/com/pixelate/data/Schema.kt).
+  A newer app adds steps; an existing file is migrated when it opens.
+* **Seed** ([`Seed.kt`](../src/main/kotlin/com/pixelate/data/Seed.kt)) adds the four stalls, their menus and services,
+  and the six accounts, only when they're missing.
+* **Backups** use `vacuum into`, which writes a consistent copy while the hub keeps running.
 
 ## Data model
 
 | Table | One row per | Notes |
 |---|---|---|
-| `stalls` | tenant in the hub | `kind` is `food` or `service`; `queue_prefix` is the letter on its numbers; `chairs` is how many customers a service stall serves at once |
-| `staff` | vendor or admin account | vendors belong to one stall, the admin to none; bcrypt `password_hash`; lockout counters |
-| `staff_sessions` | signed-in station | random UUID token, 16-hour expiry |
-| `menu_items` | food item | `stock` is null when not counted; `is_available` false hides it from the kiosk |
-| `services` | bookable service | duration and price |
-| `orders` | customer order | short `code` the customer tracks; `channel` is `kiosk`, `pos` (walk-in) or `qr` (reserved for a phone menu) |
-| `tickets` | stall's part of an order | own `queue_no` per stall per day; status `new → preparing → ready → served` or `cancelled`; timestamps for each step |
+| `stalls` | tenant in the hub | `kind` is `food` or `service`; `queue_prefix` is the letter on its numbers; opening hours as `HH:mm`; `chairs` is how many customers a service stall serves at once |
+| `staff` | account | `role` is `vendor` (belongs to one stall), `cashier` or `admin`; bcrypt `password_hash`; lockout counters |
+| `staff_sessions` | signed-in station | random token, 16-hour expiry |
+| `menu_items` | food item | `stock` is null when not counted; `is_available` false hides it; `art` picks its pixel picture; `photo_rev` changes when its photo does |
+| `item_photos` | uploaded photo | JPEG, at most 640 px and 600 KB |
+| `services` | bookable service | duration, price, pixel picture |
+| `orders` | customer order | short `code` the customer pays and tracks with; `channel` is `kiosk`, `counter`, `pos` (stall walk-in) or `qr` (reserved); `paid_at`, `cashier_id`, cash received |
+| `tickets` | stall's part of an order | own `queue_no` per stall per day; `queued_at` is when it joined the stall's queue (payment, for kiosk orders) |
 | `ticket_items` | line on a ticket | copies name and price so history survives menu edits |
 | `bookings` | service appointment | status `booked → in_service → done`, or `no_show` / `cancelled` |
 
-All money is integer centavos. "Today" means the calendar day in Asia/Manila (`hub_day_start`).
+Timestamps are epoch milliseconds. All money is integer centavos. "Today" means the calendar day in Asia/Manila
+(`Clock`).
 
-## Functions
+### Ticket status
 
-Every function the app can call is `SECURITY DEFINER` with a fixed `search_path`, and is granted to
-`pixelate_app` in `db/functions/90_grants.sql`. Helpers (`hub_auth`, `hub_new_code`, `hub_day_start`,
-`hub_queue_label`) are not granted.
+```
+kiosk order:   hold ──(paid at the counter)──► new ─► preparing ─► ready ─► served
+                 └──(30 min unpaid, or released by the cashier)──► void
+counter / stall walk-in orders start at new.   Any active ticket can be cancelled by its stall.
+```
 
-**Customers and the kiosk**
+`hold` and `void` tickets never reach a stall's queue, the pickup screen or the report. Holding and voiding both
+keep stock right: a kiosk order sets its counted stock aside when placed, and gets it back when released.
 
-| Function | Does |
+## Rules
+
+| Object | Does |
 |---|---|
-| `hub_place_order(jsonb)` | Validates every line (stall open, item available, enough stock), takes stock under row locks, creates the order, splits it into one ticket per stall with that stall's next queue number (advisory lock per stall), returns the ticket JSON |
-| `hub_order_status(code)` | The ticket: one strip per stall with number, status, items, subtotal, paid flag and how many orders are ahead |
-| `hub_board()` | Preparing and ready numbers per food stall for the pickup screen |
-| `hub_slots(service, day)` | 30-minute slots in opening hours with free chairs left |
-| `hub_book(jsonb)` | Books a slot (capacity re-checked under an advisory lock); `start = "now"` with a vendor token adds a walk-in |
-| `hub_booking_status(code)` | A booking's confirmation |
+| `Orders.place` | Validates every line (stall open, item available, enough stock), takes stock, splits the tray into one ticket per stall with that stall's next queue number. Kiosk orders are held; `counter` orders need a cashier token and are paid on the spot (cash must cover the total, GCash needs a reference); `pos` orders need the stall's own token |
+| `Orders.status` / `Orders.board` | The customer's ticket (with how many paid orders are ahead) and the pickup screen's numbers |
+| `Counter.pending` | Releases holds older than 30 minutes, then lists what's waiting, oldest first, with today's takings |
+| `Counter.settle` | Checks the cash or GCash reference against what's due and moves every ticket of the order from `hold` to `new` |
+| `Counter.void` | Releases an unpaid order and returns its stock |
+| `Stations.*` | The stall's queue, `start` / `ready` / `serve` / `back` / `cancel` / `paid` / `unpaid` on its own tickets only, its menu, photos, open/closed |
+| `Bookings.*` | 30-minute slots with free chairs, booking, walk-ins, the service stall's day |
+| `Office.*` | The report, stalls, accounts and password resets, backups, sample data. Admin token only |
+| `Auth.*` | Sign-in (5 wrong tries lock an account for 5 minutes), sessions, unlocking a locked screen (5 wrong tries end the session) |
 
-**Staff**
-
-| Function | Does |
-|---|---|
-| `hub_login(user, password)` | Checks the bcrypt hash; 5 wrong tries lock the account for 5 minutes; returns a session token and the stall |
-| `hub_logout(token)` | Ends the session |
-| `vendor_queue(token)` | Active tickets for the vendor's stall plus today's totals |
-| `vendor_set_ticket(token, id, action)` | `start`, `ready`, `serve`, `back` (undo a step), `cancel` (puts counted stock back), `paid`, `unpaid` |
-| `vendor_save_item` / `vendor_delete_item` | Edit the stall's own menu; stock at 0 switches an item off |
-| `vendor_set_open(token, open)` | Closed stalls disappear from the kiosk |
-| `vendor_bookings` / `vendor_set_booking` / `vendor_save_service` | The service stall's day and price list |
-| `admin_report(token, from, to)` | Everything on the hub office dashboard (see below) |
-| `admin_stalls` / `admin_set_stall_open` / `admin_reset_password` | Stall management |
-
-A vendor token only ever reaches its own stall's rows, and only an admin token opens the admin functions.
-`./gradlew dbCheck` tests these rules against the live database.
+Every staff call takes a session token and checks its role and stall first, so a vendor can only ever touch their
+own stall and only the hub admin opens the office. [`HubCheck`](../src/main/kotlin/com/pixelate/data/HubCheck.kt) walks
+an order through all of this; the tests and the installed app's `--self-test` both run it.
 
 ## Report definitions
 
 | Figure | Definition |
 |---|---|
-| Gross sales | Sum of non-cancelled ticket subtotals, plus prices of bookings marked done |
-| Orders | Distinct orders with at least one non-cancelled ticket |
-| Average wait | Mean of `ready_at − created_at` over tickets that reached Ready (what the customer feels) |
-| Cooking alone | Mean of `ready_at − started_at` (what the stall controls) |
+| Gross sales | Subtotals of tickets that reached a stall and weren't cancelled, plus prices of bookings marked done |
+| Orders | Distinct orders with at least one such ticket |
+| Average wait | Mean of `ready_at − queued_at`: from payment to ready, what the customer feels |
+| Cooking alone | Mean of `ready_at − started_at`: what the stall controls |
 | Busiest hours | Distinct orders by the local hour they were placed |
 | vs previous | Same figure over the same number of days just before the chosen range |
 | CSV export | One row per day per stall: count and gross |
 
+## Screens and navigation
+
+Each window has its own `AppState`: a stack of screens with Back (button, Esc, Alt+←). Dialogs and sub-views
+register a `BackHandler`, so Back closes the innermost thing first. Staff screens lock after 3 minutes idle; customer
+screens ask for the exit PIN (a salted hash in `device.properties`) before leaving, when one is set.
+
 ## Why this design
 
-* **Kiosk instead of personal phones** for v1: it needs no app install and no customer accounts, and the hub controls
-  the hardware. The `qr` channel is reserved for a phone menu later.
-* **Functions instead of an API server**: no extra server to host, and the rules sit next to the data, inside
-  the same transaction as the writes they guard.
-* **Polling instead of push**: a few small queries every few seconds is well within Neon's free plan and keeps
-  working through flaky Wi-Fi without reconnect logic.
-* **Restricted role in the installer**: the connection string inside the MSI can't be used to read or change
-  tables directly. To rotate it, set a new `APP_DB_PASSWORD` in `.env`, run `./gradlew dbMigrate`, and update the
-  repository secret.
+* **Pay at a counter, not at the kiosk**: the hub has no card terminal, and most customers pay cash. Holding the
+  order until the cashier confirms means stalls never cook for someone who walked away, and every stall's queue is in
+  the order people actually paid.
+* **Kiosk instead of personal phones** for v1: no app install and no customer accounts, and the hub controls the
+  hardware. The `qr` channel is reserved for a phone menu later.
+* **SQLite on the PC**: no internet, no hosting bill, nothing to set up, and a backup is one file. The trade-off is
+  that every screen runs on the same computer, as windows on one or more monitors. Sharing the hub across several
+  PCs would need a server database again.
+* **Polling plus change signals**: screens refresh every few seconds, and immediately after any write in the app.

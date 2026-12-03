@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +23,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun VendorScreen(store: VendorStore) {
     val p = LocalPalette.current
+    val app = com.pixelate.ui.LocalApp.current
     val color = stallColor(store.stall.color)
     Polling(store.tab, 4_000) {
         when (store.tab) {
@@ -37,22 +39,17 @@ fun VendorScreen(store: VendorStore) {
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(14.dp, 44.dp).clip(RoundedCornerShape(5.dp)).background(color))
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(store.stall.name, style = Type.H2, color = p.text)
-                    Text(if (store.session.name == store.stall.name) store.stall.tagline.ifBlank { "Stall station" } else "Signed in as ${store.session.name}",
-                        style = Type.Small, color = p.muted)
-                }
-                Spacer(Modifier.width(28.dp))
+            TopBar(
+                store.stall.name, accent = color,
+                subtitle = if (store.session.name == store.stall.name) store.stall.tagline.ifBlank { "Stall station" } else "Signed in as ${store.session.name}",
+            ) {
                 Tabs(store)
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
                 TodayStats(store)
-                Spacer(Modifier.width(20.dp))
+                Spacer(Modifier.width(6.dp))
                 Toggle(store.open, { store.switchOpen(it) }, label = if (store.open) "Open" else "Closed")
-                Spacer(Modifier.width(16.dp))
-                HubButton("Sign out", { store.signOut() }, kind = ButtonKind.Quiet, icon = Icons.AutoMirrored.Rounded.Logout, height = 44.dp)
+                IconAction(Icons.Rounded.Lock, "Lock", app::lock)
+                IconAction(Icons.AutoMirrored.Rounded.Logout, "Sign out", store::signOut)
             }
             if (!store.open) {
                 Text(
@@ -114,9 +111,9 @@ private fun TodayStats(store: VendorStore) {
     val stats = if (store.stall.isService) store.bookings?.today?.let {
         listOf("Done today" to "${it.done}", "Booked ahead" to "${it.upcoming}", "Sales" to peso(it.sales))
     } else store.queue?.today?.let {
-        listOf("Picked up" to "${it.served}", "Sales" to peso(it.sales), "Not paid yet" to peso(it.unpaid))
+        listOf("Picked up" to "${it.served}", "Sales" to peso(it.sales), "Paying at counter" to "${it.atCounter}")
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         stats.orEmpty().forEach { (label, value) ->
             Column(horizontalAlignment = Alignment.End) {
                 Text(value, style = Type.H3, color = p.text)

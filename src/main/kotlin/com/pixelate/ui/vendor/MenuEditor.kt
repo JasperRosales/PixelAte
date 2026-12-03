@@ -29,7 +29,8 @@ fun MenuEditor(store: VendorStore) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Today's menu", style = Type.H2, color = p.text)
-                    Text("Customers only see items that are on. Counted items switch off when they reach 0.", style = Type.Body, color = p.muted)
+                    Text("Customers only see items that are on. Counted items switch off when they reach 0. Edit an item to change its picture.",
+                        style = Type.Body, color = p.muted)
                 }
                 HubButton("Add item", { adding = true }, icon = Icons.Rounded.Add)
             }
@@ -48,11 +49,13 @@ fun MenuEditor(store: VendorStore) {
 private fun ItemRow(item: MenuItem, store: VendorStore, onEdit: () -> Unit) {
     val p = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface).padding(horizontal = 18.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.surface).padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Toggle(item.available, { store.toggle(item, it) })
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(14.dp))
+        ItemPicture(item, stallColor(store.stall.color), Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)), spritePadding = 5.dp)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(item.name, style = Type.Title, color = if (item.available) p.text else p.muted)
             Text("${item.category}   ${item.prepMinutes} min to prepare", style = Type.Small, color = p.muted)
@@ -71,53 +74,5 @@ private fun ItemRow(item: MenuItem, store: VendorStore, onEdit: () -> Unit) {
             }
         }
         HubButton("Edit", onEdit, kind = ButtonKind.Quiet, height = 40.dp)
-    }
-}
-
-@Composable
-private fun ItemEditor(item: MenuItem?, store: VendorStore, onClose: () -> Unit) {
-    var name by remember { mutableStateOf(item?.name ?: "") }
-    var description by remember { mutableStateOf(item?.description ?: "") }
-    var category by remember { mutableStateOf(item?.category ?: "") }
-    var price by remember { mutableStateOf(item?.priceCents?.let { if (it % 100 == 0) "${it / 100}" else "%.2f".format(it / 100.0) } ?: "") }
-    var stock by remember { mutableStateOf(item?.stock?.toString() ?: "") }
-    var prep by remember { mutableStateOf((item?.prepMinutes ?: 10).toString()) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    val cents = price.toBigDecimalOrNull()?.movePointRight(2)?.toInt()
-    val valid = name.isNotBlank() && cents != null && cents >= 0
-
-    Modal(if (item == null) "Add an item" else "Edit ${item.name}", onClose, width = 600.dp) {
-        HubField(name, { name = it.take(60) }, "Name", placeholder = "e.g. Iced Barako")
-        Spacer(Modifier.height(12.dp))
-        HubField(description, { description = it.take(120) }, "Short description", placeholder = "One line customers will read")
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HubField(category, { category = it.take(20) }, "Category", Modifier.weight(1f), placeholder = "e.g. Coffee")
-            HubField(price, { price = it.filter { c -> c.isDigit() || c == '.' }.take(8) }, "Price (₱)", Modifier.weight(1f), numeric = true)
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HubField(stock, { stock = it.filter(Char::isDigit).take(4) }, "Stock today", Modifier.weight(1f),
-                placeholder = "Leave empty if you don't count it", numeric = true)
-            HubField(prep, { prep = it.filter(Char::isDigit).take(3) }, "Minutes to prepare", Modifier.weight(1f), numeric = true)
-        }
-        Spacer(Modifier.height(22.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (item != null) {
-                if (confirmDelete) HubButton("Remove for good", { store.delete(item, onClose) }, kind = ButtonKind.Danger)
-                else HubButton("Remove item", { confirmDelete = true }, kind = ButtonKind.Quiet)
-            }
-            Spacer(Modifier.weight(1f))
-            HubButton(
-                if (item == null) "Add to menu" else "Save changes",
-                {
-                    store.saveItem(item, name.trim(), description.trim(), category.trim(), cents ?: 0, stock.toIntOrNull(),
-                        // Restocking a sold-out item brings it back on the menu.
-                        item == null || item.available || (item.stock == 0 && (stock.toIntOrNull() ?: 1) > 0),
-                        prep.toIntOrNull() ?: 10, onClose)
-                },
-                enabled = valid,
-            )
-        }
     }
 }

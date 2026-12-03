@@ -36,13 +36,13 @@ fun Register(store: VendorStore) {
 
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         LazyVerticalGrid(
-            GridCells.Adaptive(190.dp), Modifier.weight(1f).fillMaxHeight(),
+            GridCells.Adaptive(250.dp), Modifier.weight(1f).fillMaxHeight(),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(items, key = { it.id }) { item -> RegisterKey(item, store.register[item.id] ?: 0) { add(store, item) } }
+            items(items, key = { it.id }) { item -> RegisterKey(item, store.register[item.id] ?: 0, stallColor(store.stall.color)) { add(store, item) } }
         }
         Column(Modifier.width(380.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(p.surface).padding(20.dp)) {
-            Text("Counter order", style = Type.H2, color = p.text)
+            Text("Walk-in order", style = Type.H2, color = p.text)
             Spacer(Modifier.height(12.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (store.register.isEmpty()) Text("Tap items on the left to ring them up.", style = Type.Body, color = p.muted)
@@ -97,20 +97,26 @@ private fun add(store: VendorStore, item: MenuItem) {
 }
 
 @Composable
-private fun RegisterKey(item: MenuItem, qty: Int, onClick: () -> Unit) {
+private fun RegisterKey(item: MenuItem, qty: Int, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Column(
-        Modifier.fillMaxWidth().height(116.dp).clip(RoundedCornerShape(16.dp))
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth().height(116.dp).pressable(source).clip(RoundedCornerShape(18.dp))
             .background(if (qty > 0) p.raised else p.surface)
-            .clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand).padding(14.dp)
+            .clickable(source, indication = null, onClick = onClick).pointerHoverIcon(PointerIcon.Hand).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(item.name, style = Type.Title, color = p.text, maxLines = 2)
-        Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(peso(item.priceCents), style = Type.H3, color = p.text, modifier = Modifier.weight(1f))
-            if (qty > 0) Text("$qty", style = Type.H3, color = Hub.Ink,
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Hub.Mango).padding(horizontal = 10.dp, vertical = 2.dp))
-            else if (item.stock != null) Text("${item.stock} left", style = Type.Label, color = p.muted)
+        ItemPicture(item, tint, Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)), spritePadding = 8.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.fillMaxHeight().weight(1f)) {
+            Text(item.name, style = Type.Title, color = p.text, maxLines = 2)
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(peso(item.priceCents), style = Type.H3, color = p.text, modifier = Modifier.weight(1f))
+                if (qty > 0) Text("$qty", style = Type.H3, color = Hub.Ink,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Hub.Mango).padding(horizontal = 10.dp, vertical = 2.dp))
+                else if (item.stock != null) Text("${item.stock} left", style = Type.Label, color = p.muted)
+            }
         }
     }
 }

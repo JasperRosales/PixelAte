@@ -1,5 +1,7 @@
 package com.pixelate.ui.kiosk
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +21,7 @@ import com.pixelate.ui.theme.*
 fun TrayPane(store: KioskStore, modifier: Modifier) {
     val groups = store.trayByStall()
     Column(
-        modifier.clip(RoundedCornerShape(24.dp)).background(Hub.Ink).padding(22.dp)
+        modifier.lifted(18.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(Hub.Ink).padding(22.dp)
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text("Your tray", style = Type.H2, color = Hub.White, modifier = Modifier.weight(1f))
@@ -42,7 +44,8 @@ fun TrayPane(store: KioskStore, modifier: Modifier) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 groups.forEach { (stall, lines) ->
                     val color = stallColor(stall.color)
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(NightPalette.surface).padding(14.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(NightPalette.surface)
+                        .animateContentSize(spring(stiffness = 500f)).padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             StallDot(color)
                             Spacer(Modifier.width(8.dp))
@@ -52,13 +55,17 @@ fun TrayPane(store: KioskStore, modifier: Modifier) {
                         lines.forEach { (item, qty) ->
                             Spacer(Modifier.height(10.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                ItemPicture(item, color, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)), spritePadding = 6.dp)
+                                Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(item.name, style = Type.Strong, color = Hub.White, maxLines = 1)
-                                    Text(peso(item.priceCents) + " each", style = Type.Small, color = Color9DB)
-                                }
-                                NightTheme {
-                                    QtyStepper(qty, { store.remove(item) }, { store.add(item) },
-                                        plusEnabled = item.stock == null || qty < item.stock)
+                                    Text(item.name, style = Type.Strong, color = Hub.White, maxLines = 2)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(peso(item.priceCents) + " each", style = Type.Small, color = Color9DB, modifier = Modifier.weight(1f))
+                                        NightTheme {
+                                            QtyStepper(qty, { store.remove(item) }, { store.add(item) },
+                                                plusEnabled = item.stock == null || qty < item.stock)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -69,12 +76,12 @@ fun TrayPane(store: KioskStore, modifier: Modifier) {
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text("Total", style = Type.Title, color = Color9DB, modifier = Modifier.weight(1f))
-            Text(peso(store.trayTotal), style = Type.H1, color = Hub.White)
+            RollingText(peso(store.trayTotal), Type.H1, Hub.White)
         }
         Spacer(Modifier.height(14.dp))
         NightTheme {
             HubButton(
-                "Review and place order", { store.checkingOut = true }, Modifier.fillMaxWidth(),
+                "Review order", { store.checkingOut = true }, Modifier.fillMaxWidth(),
                 enabled = store.trayCount > 0, height = 64.dp, style = Type.Title,
             )
             if (store.trayCount > 0) {

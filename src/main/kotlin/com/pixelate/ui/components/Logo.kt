@@ -1,5 +1,8 @@
 package com.pixelate.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -7,9 +10,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -20,52 +24,82 @@ import com.pixelate.ui.theme.Hub
 import com.pixelate.ui.theme.Type
 
 /**
- * The PixelAte mark: a 5×5 block of pixels with a bite taken out of its right
- * edge and one crumb left behind. Shared by the in-app mark and the icon generator (./gradlew icons).
+ * The PixelAte mark: a pixel point-of-sale terminal whose screen shows a rising sales chart,
+ * with a bite taken out of its corner and one crumb left behind. Order (POS), see how it went
+ * (dashboard), eat. Shared by the in-app mark, the splash and the icon generator (./gradlew icons).
  */
 object LogoGeometry {
-    const val GRID = 5
-    /** The bite: a notch out of the right edge, deepest in the middle, the way a pixel-art cookie gets bitten. */
-    val bitten = setOf(1 to 4, 2 to 4, 3 to 4, 2 to 3)
-    /** Gap between pixels as a fraction of one cell. */
-    const val GAP = 0.16f
-    /** Corner rounding as a fraction of one pixel. */
-    const val ROUND = 0.24f
-    /** One crumb left in the bite: (row, column) of its cell, drawn at [CRUMB] of a pixel. */
-    val crumb = 2 to 4
-    const val CRUMB = 0.42f
+    /** M = mango body, D = screen, C = chart bars, '.' = empty. 14 × 14. */
+    val rows = listOf(
+        ".MMMMMMMMMM...",
+        "MMMMMMMMMM....",
+        "MMDDDDDDDM....",
+        "MMDDDDDDDM....",
+        "MMDDDDDDDDM...",
+        "MMDDDDDDDCCM..",
+        "MMDDDDCCDCCDMM",
+        "MMDCCDCCDCCDMM",
+        "MMDCCDCCDCCDMM",
+        "MMDDDDDDDDDDMM",
+        "MMMMMMMMMMMMMM",
+        ".MMMMMMMMMMMM.",
+        "......MM......",
+        "....MMMMMM....",
+    )
+    const val GRID = 14
 
-    fun cells(): List<Pair<Int, Int>> =
-        (0 until GRID).flatMap { r -> (0 until GRID).map { c -> r to c } }.filter { it !in bitten }
+    /** The crumb in the bite: (column, row), drawn at [CRUMB] of a cell. */
+    val crumb = 13 to 0
+    const val CRUMB = 0.55f
+
+    val screen = Color(0xFF0B1B2B)
+    val bars = Color(0xFFFFF0C7)
+
+    fun cells(): List<Triple<Int, Int, Char>> =
+        rows.flatMapIndexed { r, line -> line.mapIndexedNotNull { c, ch -> if (ch == '.') null else Triple(c, r, ch) } }
 }
 
+/**
+ * Draws the mark. [reveal] from 0 to 1 builds it pixel by pixel from the bottom up (the splash);
+ * 1 draws it whole.
+ */
 @Composable
-fun PixelMark(size: Dp, color: Color = Hub.Mango, modifier: Modifier = Modifier) {
+fun PixelMark(size: Dp, color: Color = Hub.Mango, modifier: Modifier = Modifier, reveal: Float = 1f) {
+    val cells = remember { LogoGeometry.cells() }
     Canvas(modifier.size(size)) {
         val cell = this.size.width / LogoGeometry.GRID
-        val gap = cell * LogoGeometry.GAP
-        val px = cell - gap
-        LogoGeometry.cells().forEach { (r, c) ->
-            drawRoundRect(
-                color, Offset(c * cell + gap / 2, r * cell + gap / 2), Size(px, px),
-                CornerRadius(px * LogoGeometry.ROUND),
-            )
+        val total = cells.size
+        cells.forEachIndexed { i, (c, r, ch) ->
+            // Bottom rows first, so the terminal rises onto the counter.
+            val order = ((LogoGeometry.GRID - 1 - r) * LogoGeometry.GRID + c).toFloat() / (LogoGeometry.GRID * LogoGeometry.GRID)
+            val local = ((reveal * 1.6f - order) / 0.6f).coerceIn(0f, 1f)
+            if (local <= 0f) return@forEachIndexed
+            val fill = when (ch) { 'D' -> LogoGeometry.screen; 'C' -> LogoGeometry.bars; else -> color }
+            val s = cell * local
+            drawRect(fill, Offset(c * cell + (cell - s) / 2, r * cell + (cell - s) / 2), Size(s + 0.6f, s + 0.6f))
         }
-        val (cr, cc) = LogoGeometry.crumb
-        val small = px * LogoGeometry.CRUMB
-        drawRoundRect(
-            color, Offset(cc * cell + gap / 2 + (px - small) / 2, cr * cell + gap / 2 + (px - small) / 2), Size(small, small),
-            CornerRadius(small * LogoGeometry.ROUND),
-        )
+        if (reveal >= 1f) {
+            val (cc, cr) = LogoGeometry.crumb
+            val small = cell * LogoGeometry.CRUMB
+            drawRect(color, Offset(cc * cell + (cell - small) / 2, cr * cell + (cell - small) / 2), Size(small, small))
+        }
     }
 }
 
-/** "PixelAte" set like signage, with the bitten pixel block. */
+/** The mark building itself once, used by the splash. */
+@Composable
+fun AnimatedMark(size: Dp, durationMs: Int = 1100, modifier: Modifier = Modifier) {
+    val p = remember { Animatable(if (Env.preview) 1f else 0f) }
+    LaunchedEffect(Unit) { p.animateTo(1f, tween(durationMs, easing = FastOutSlowInEasing)) }
+    PixelMark(size, modifier = modifier, reveal = p.value)
+}
+
+/** "PixelAte" set like signage, beside the mark. */
 @Composable
 fun Wordmark(dark: Boolean = false, style: TextStyle = Type.H1, markSize: Dp = 34.dp) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         PixelMark(markSize)
-        Spacer(Modifier.width(markSize * 0.32f))
+        Spacer(Modifier.width(markSize * 0.3f))
         Text("PixelAte", style = style, color = if (dark) Hub.White else Hub.Ink)
     }
 }

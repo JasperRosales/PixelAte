@@ -30,10 +30,10 @@ fun Dashboard(store: AdminStore) {
             val channels = r.channels.associate { it.channel to it.orders }
             Kpi("Gross sales", peso(r.kpis.gross), change(r.kpis.gross.toDouble(), prev?.kpis?.gross?.toDouble()), store, Modifier.weight(1f))
             Kpi("Orders", "%,d".format(r.kpis.orders), change(r.kpis.orders.toDouble(), prev?.kpis?.orders?.toDouble()), store, Modifier.weight(1f),
-                note = "Kiosk ${channels["kiosk"] ?: 0}, walk-in ${channels["pos"] ?: 0}")
+                note = "Kiosk ${channels["kiosk"] ?: 0}, counter ${channels["counter"] ?: 0}, stall walk-in ${channels["pos"] ?: 0}")
             Kpi("Average wait", r.kpis.avgWaitMin?.let { "%.1f min".format(it) } ?: "No data",
                 change(r.kpis.avgWaitMin, prev?.kpis?.avgWaitMin, lowerIsBetter = true), store, Modifier.weight(1f),
-                note = r.kpis.avgPrepMin?.let { "Order to ready. Cooking alone: %.1f min".format(it) })
+                note = r.kpis.avgPrepMin?.let { "Paid to ready. Cooking alone: %.1f min".format(it) })
             Kpi("Bookings done", "%,d".format(r.kpis.bookings), change(r.kpis.bookings.toDouble(), prev?.kpis?.bookings?.toDouble()), store, Modifier.weight(1f),
                 note = "${r.kpis.cancelled} food tickets cancelled")
         }

@@ -78,10 +78,11 @@ fun HubButton(
     }
     Row(
         modifier
+            .pressable(source)
             .height(height)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(fill)
-            .then(if (kind == ButtonKind.Quiet) Modifier.border(1.dp, p.line, RoundedCornerShape(14.dp)) else Modifier)
+            .then(if (kind == ButtonKind.Quiet) Modifier.border(1.dp, p.line, RoundedCornerShape(16.dp)) else Modifier)
             .hoverable(source)
             .clickable(enabled = enabled && !busy, interactionSource = source, indication = null, onClick = onClick)
             .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)

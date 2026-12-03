@@ -17,20 +17,19 @@ fun CheckoutDialog(store: KioskStore) {
     var name by remember { mutableStateOf("") }
     var table by remember { mutableStateOf("") }
     var payment by remember { mutableStateOf("cash") }
-    var ref by remember { mutableStateOf("") }
     val groups = store.trayByStall()
-    val refOk = payment == "cash" || ref.filter { it.isDigit() }.length >= 8
-    val ready = name.isNotBlank() && refOk
+    val ready = name.isNotBlank()
 
-    Modal("Almost done", { store.checkingOut = false }, width = 620.dp,
-        subtitle = "Each stall prepares its part and calls your name when it's ready.") {
+    Modal("Almost done", { store.checkingOut = false }, width = 640.dp,
+        subtitle = "Pay at the counter next. Each stall starts cooking once you've paid.") {
         // Summary per stall, so the customer sees the split before paying.
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Hub.White).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Hub.White).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             groups.forEach { (stall, lines) ->
+                val color = stallColor(stall.color)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StallDot(stallColor(stall.color))
-                    Spacer(Modifier.width(10.dp))
+                    ItemPicture(lines.first().first, color, Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)), spritePadding = 5.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stall.name, style = Type.Strong, color = Hub.Ink)
                         Text(lines.joinToString(", ") { "${it.second}× ${it.first.name}" }, style = Type.Small, color = Hub.Slate, maxLines = 1)
@@ -46,33 +45,28 @@ fun CheckoutDialog(store: KioskStore) {
                 placeholder = "Optional")
         }
         Spacer(Modifier.height(18.dp))
-        Text("How will you pay?", style = Type.Label, color = Hub.Slate)
+        Text("How will you pay at the counter?", style = Type.Label, color = Hub.Slate)
         Spacer(Modifier.height(6.dp))
-        Segmented(listOf("cash" to "Cash at each stall", "gcash" to "GCash"), payment, { payment = it })
-        Spacer(Modifier.height(12.dp))
-        if (payment == "cash") {
-            Text("Pay each stall its part when you pick up. The amounts are on your ticket.", style = Type.Body, color = Hub.Slate)
-        } else {
-            HubField(ref, { ref = it.filter(Char::isDigit).take(13) }, "GCash reference number",
-                placeholder = "13 digits from your GCash receipt",
-                hint = "Scan the City Hub GCash QR at the counter, pay ${peso(store.trayTotal)}, then type the reference number.")
-        }
+        Segmented(listOf("cash" to "Cash", "gcash" to "GCash"), payment, { payment = it })
+        Spacer(Modifier.height(10.dp))
+        Text(
+            if (payment == "cash") "Show your order code at the counter and pay ${peso(store.trayTotal)}. The cashier gives your change."
+            else "Show your order code at the counter, pay ${peso(store.trayTotal)} to the City Hub GCash QR, and show the cashier your receipt.",
+            style = Type.Body, color = Hub.Slate,
+        )
         Spacer(Modifier.height(24.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             HubButton("Back to menu", { store.checkingOut = false }, kind = ButtonKind.Quiet)
             Spacer(Modifier.weight(1f))
             HubButton(
                 "Place order  ${peso(store.trayTotal)}",
-                { store.place(name, table.takeIf { it.isNotBlank() }?.let { "T" + it.padStart(2, '0') }, payment, ref) },
+                { store.place(name, table.takeIf { it.isNotBlank() }?.let { "T" + it.padStart(2, '0') }, payment) },
                 enabled = ready, busy = store.placing, height = 60.dp, style = Type.Title,
             )
         }
         if (!ready) {
             Spacer(Modifier.height(10.dp))
-            Text(
-                if (name.isBlank()) "Add a name so the stalls can call you." else "Type the GCash reference number to continue.",
-                style = Type.Small, color = Hub.Slate, modifier = Modifier.align(Alignment.End),
-            )
+            Text("Add a name so the stalls can call you.", style = Type.Small, color = Hub.Slate, modifier = Modifier.align(Alignment.End))
         }
     }
 }

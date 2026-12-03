@@ -22,9 +22,6 @@ jobs:
     runs-on: windows-latest
     env:
       APP_VERSION: 1.0.${{ github.run_number }}
-      # The restricted pixelate_app connection string. Baked into the installer so it
-      # connects out of the box; without it the app asks for one on first launch.
-      PIXELATE_DATABASE_URL: ${{ secrets.PIXELATE_DATABASE_URL }}
     steps:
       - uses: actions/checkout@v7
 
@@ -35,9 +32,34 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Test the hub rules
+        run: ./gradlew test --no-daemon
+        shell: bash
+
       - name: Build MSI
         run: ./gradlew packageMsi -PappVersion=${{ env.APP_VERSION }} --no-daemon
         shell: bash
+
+      # Proves the installed copy can create its SQLite database (the native driver loads from the
+      # bundled runtime) and run a kiosk order through the counter and a stall. The launcher is a
+      # GUI program, so wait for it explicitly and read its result file.
+      - name: Install the MSI and self-test the installed app
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem build/compose/binaries/main/msi/*.msi | Select-Object -First 1
+          $log = Join-Path $env:RUNNER_TEMP "install.log"
+          $install = Start-Process msiexec.exe -ArgumentList "/i", "`"$($msi.FullName)`"", "/qn", "/l*v", "`"$log`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "MSI install failed with $($install.ExitCode)" }
+          $exe = Get-ChildItem -Path $env:LOCALAPPDATA, $env:ProgramFiles -Filter PixelAte.exe -Recurse -Depth 3 -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $exe) { throw "PixelAte.exe not found after install" }
+          Write-Host "Installed at $($exe.FullName)"
+          $result = Join-Path $env:RUNNER_TEMP "selftest.txt"
+          $run = Start-Process $exe.FullName -ArgumentList "--self-test", "`"$result`"" -Wait -PassThru
+          Get-Content $result
+          if ($run.ExitCode -ne 0 -or -not (Select-String -Path $result -Pattern "SELF-TEST PASSED" -Quiet)) {
+            throw "The installed app failed its self-test"
+          }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -55,4 +77,8 @@ jobs:
 
             Download **PixelAte-${{ env.APP_VERSION }}.msi** below and run it. It installs for the current user
             and upgrades any earlier version. If Windows says the publisher is unknown, choose More info, then Run anyway.
+
+            Everything is stored on the PC in `%APPDATA%\PixelAte\pixelate.db`; no internet connection is needed.
+            First sign-ins: counter / counter1234 (cashier), hubadmin / admin1234 (office),
+            kape, trattoria, grilliant, nailrina / stall1234 (stalls). Change them in the office under Hub & data and Stalls.
           files: build/compose/binaries/main/msi/*.msi

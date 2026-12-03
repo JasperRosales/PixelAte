@@ -4,20 +4,19 @@ import com.pixelate.data.*
 import com.pixelate.ui.*
 import com.pixelate.ui.admin.AdminScreen
 import com.pixelate.ui.admin.AdminStore
+import com.pixelate.ui.board.MenuBoard
 import com.pixelate.ui.board.PickupBoard
 import com.pixelate.ui.vendor.VendorScreen
 import com.pixelate.ui.vendor.VendorStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import java.io.File
 
-private val scope = CoroutineScope(Dispatchers.Unconfined)
-private val logins by lazy {
-    File("staff-logins.local.txt").readLines().filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') }
-}
-private val sessions = mutableListOf<String>()
+val scope = CoroutineScope(Dispatchers.Unconfined)
+val sessions = mutableListOf<String>()
 
-private fun signIn(user: String): Session = load { HubApi.login(user, logins.getValue(user)) }.also { sessions += it.token }
+/** Signs in with the default password every new database starts with. */
+fun signIn(user: String): Session =
+    load { HubApi.login(user, Seed.accounts.first { it.username == user }.password) }.also { sessions += it.token }
 
 private fun vendor(user: String, tab: String? = null) = VendorStore(signIn(user), scope) {}.apply {
     tab?.let { this.tab = it }
@@ -25,11 +24,14 @@ private fun vendor(user: String, tab: String? = null) = VendorStore(signIn(user)
 }
 
 fun staffShots() {
-    shot("home") { HomeScreen(AppState(scope)) }
-    shot("signin") { SignInScreen(AppState(scope)) }
-    shot("setup") { SetupScreen(AppState(scope)) }
+    shot("splash") { SplashScreen(AppState(scope)) }
+    shot("home") { HomeScreen(previewApp) }
+    shot("signin") { SignInScreen(previewApp) }
+    shot("pin", dark = true) { com.pixelate.ui.kiosk.KioskScreen(com.pixelate.ui.kiosk.KioskStore(scope).apply { load { refresh() } }); PinPrompt(previewApp) }
 
-    shot("vendor-queue", dark = true) { VendorScreen(vendor("grilliant")) }
+    val grilliant = vendor("grilliant")
+    shot("vendor-queue", dark = true) { VendorScreen(grilliant) }
+    shot("lock", dark = true) { VendorScreen(grilliant); StaffLock(previewApp, grilliant.session) }
     val register = vendor("kape", "register").apply {
         menu.take(3).forEachIndexed { i, item -> register[item.id] = i + 1 }
     }
@@ -45,9 +47,13 @@ fun staffShots() {
     shot("admin-week") { AdminScreen(today) }
     val stalls = AdminStore(admin.session, scope) {}.apply { tab = "stalls"; load { refreshStalls() } }
     shot("admin-stalls") { AdminScreen(stalls) }
+    val hub = AdminStore(admin.session, scope) {}.apply { tab = "hub"; load { refreshStalls() } }
+    shot("admin-hub") { AdminScreen(hub) }
 
     val board = load { HubApi.board() }
     shot("board", w = 1600, h = 900, dark = true) { PickupBoard(board) }
+    val menu = load { Triple(HubApi.stalls(), HubApi.menu(), HubApi.services()) }
+    shot("menu-board", w = 1600, h = 900, dark = true) { MenuBoard(menu) }
 
     sessions.forEach { load { HubApi.logout(it) } }
 }
